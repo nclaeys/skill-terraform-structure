@@ -45,6 +45,33 @@ def log(*a):
 
 # --------------------------------------------------------------------------- skill versions
 
+SUITE_PATHS = ("evals/evals.json", "evals/grade.py", "evals/fixtures")
+RESULTS = os.path.join(HERE, "results", "latest")
+
+
+def content_hash(root, paths):
+    """sha256 over the files under root/paths (sorted, path + bytes): which version was evaluated."""
+    import hashlib
+    h = hashlib.sha256()
+    files = []
+    for p in paths:
+        full = os.path.join(root, p)
+        if os.path.isfile(full) or os.path.islink(full):
+            files.append(p)
+        for d, ds, fs in os.walk(full):
+            ds[:] = sorted(x for x in ds if x not in ("__pycache__", ".terraform"))
+            files += [os.path.relpath(os.path.join(d, f), root) for f in fs if not f.endswith(".pyc")]
+    for f in sorted(set(files)):
+        full = os.path.join(root, f)
+        h.update(f.encode() + b"\0")
+        h.update((("link:" + os.readlink(full)).encode() if os.path.islink(full) else open(full, "rb").read()) + b"\0")
+    return h.hexdigest()[:16]
+
+
+def git_commit(ref):
+    p = subprocess.run(["git", "rev-parse", ref], cwd=SKILL_ROOT, capture_output=True, text=True)
+    return p.stdout.strip() if p.returncode == 0 else None
+
 
 def materialize(spec, dest):
     """Write the skill version `spec` (path, git ref or 'none') to dest. Returns dest or None."""
@@ -176,6 +203,7 @@ def aggregate(results, configs, meta):
             rs = [r for r in results if r["eval"] == name and r["config"] == c]
             failed = sorted({f for r in rs for f in r["failed"]})
             bench["evals"][name][c] = {"pass_rate": stats([r["pass_rate"] for r in rs]), "failed_checks": failed,
+                                       "errored_runs": sum(1 for r in rs if r["is_error"]),
                                        "total_tokens": stats([r["total_tokens"] for r in rs]),
                                        "duration_s": stats([r["total_duration_seconds"] for r in rs])}
     if "new" in bench["configs"] and "base" in bench["configs"]:
@@ -225,6 +253,8 @@ def main():
     ap.add_argument("--out", default=os.path.join(HERE, "runs", dt.datetime.now().strftime("%Y%m%d-%H%M%S")))
     ap.add_argument("--gate", type=float, help="exit 1 if new pass rate < base pass rate - GATE")
     ap.add_argument("--min-pass-rate", type=float, help="exit 1 if new pass rate is below this")
+    ap.add_argument("--save", action="store_true",
+                    help="also write benchmark.{json,md} to evals/results/latest/ to commit with a PR (needs all evals and a git-ref baseline)")
     a = ap.parse_args()
 
     spec = json.load(open(os.path.join(HERE, "evals.json")))
@@ -232,6 +262,9 @@ def main():
     if a.evals:
         ids = {int(x) for x in a.evals.split(",")}
         evals = [e for e in evals if e["id"] in ids]
+
+    if a.save and (a.evals or a.baseline in ("none", "skip") or os.path.isdir(a.baseline) or a.skill != SKILL_ROOT):
+        sys.exit("--save records a PR's result: run all evals, for this checkout, against a git ref (--baseline origin/main)")
 
     tmp = tempfile.mkdtemp(prefix="tfs-skills-")
     configs = {"new": materialize(a.skill, os.path.join(tmp, "new"))}
@@ -253,10 +286,13 @@ def main():
             results.append(r)
             log(f"{r['eval']}/{r['config']}: {r['passed']}/{r['total']} failed={r['failed']} "
                 f"tokens={r['total_tokens']:,} {r['total_duration_seconds']:.0f}s")
-    shutil.rmtree(tmp, ignore_errors=True)
-
     meta = {"new": a.skill if a.skill != SKILL_ROOT else "this checkout", "baseline": a.baseline, "runs": a.runs,
-            "model": a.model, "evals": [e["name"] for e in evals], "date": dt.datetime.now().isoformat(timespec="seconds")}
+            "model": a.model, "evals": [e["name"] for e in evals], "date": dt.datetime.now().isoformat(timespec="seconds"),
+            "new_skill_hash": content_hash(configs["new"], SKILL_PATHS) if configs["new"] else None,
+            "base_skill_hash": content_hash(configs["base"], SKILL_PATHS) if configs.get("base") else None,
+            "base_commit": git_commit(a.baseline) if a.baseline not in ("none", "skip") and not os.path.isdir(a.baseline) else None,
+            "suite_hash": content_hash(SKILL_ROOT, SUITE_PATHS)}
+    shutil.rmtree(tmp, ignore_errors=True)
     bench = aggregate(results, list(configs), meta)
     with open(os.path.join(a.out, "benchmark.json"), "w") as f:
         json.dump(bench, f, indent=2)
@@ -264,6 +300,13 @@ def main():
     with open(os.path.join(a.out, "benchmark.md"), "w") as f:
         f.write(md)
     print(md)
+    if a.save:
+        os.makedirs(RESULTS, exist_ok=True)
+        with open(os.path.join(RESULTS, "benchmark.json"), "w") as f:
+            json.dump(bench, f, indent=2)
+        with open(os.path.join(RESULTS, "benchmark.md"), "w") as f:
+            f.write(md)
+        log(f"saved to {os.path.relpath(RESULTS, SKILL_ROOT)}/: commit it with the PR and paste benchmark.md in the PR description")
 
     new = bench["configs"]["new"]["pass_rate"]["mean"] or 0
     if a.min_pass_rate is not None and new < a.min_pass_rate:

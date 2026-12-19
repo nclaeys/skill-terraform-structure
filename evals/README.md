@@ -48,16 +48,29 @@ You need `claude` (logged in, or with `ANTHROPIC_API_KEY` set), `terraform` and 
 
 A run takes 5 to 10 minutes and roughly 70–100k tokens. The runs go 4 at a time (`--jobs`).
 
-## In CI
+## Pull requests: results required, no regression
 
-`.github/workflows/evals.yml` has two jobs:
+`main` is protected: every change goes through a pull request, and two checks must pass before it can merge. Admins are included.
 
-- **`grader`**: runs the grader tests on every push. It's free.
-- **`evals`**: on a pull request that changes `SKILL.md`, `references/` or `evals/`, it runs every eval for the PR's version against the base branch. It posts `benchmark.md` as a PR comment and fails when the PR's pass rate is lower than the base branch's (`--gate 0`). You can also start it by hand (`workflow_dispatch`) with a different baseline, set of evals, number of runs or model.
+- **`grader`**: the grader's own tests (`evals/tests`).
+- **`eval-report`** (`evals/check_pr.py`): if the PR changes `SKILL.md`, `references/` or the eval suite (`evals.json`, `grade.py`, `fixtures/`), the PR must contain eval results in `evals/results/latest/` that:
+  - are for exactly this PR's skill and eval suite (the content hashes match),
+  - compare with the skill as it is on `main` right now (the base hash matches),
+  - cover every eval, with no run that ended in an error,
+  - don't score worse than `main` overall (a drop in a single eval is shown as a warning).
 
-It needs an `ANTHROPIC_API_KEY` repository secret.
+No model runs in CI: you run the evals yourself and commit the results. The workflow for a change:
 
-With one run per eval the results are noisy: a single failed check moves an eval by about 0.08. Before you trust a small difference, run again with `--runs 3`.
+```sh
+git switch -c my-change
+# edit SKILL.md / references/
+git fetch && git rebase origin/main
+python3 evals/run_evals.py --baseline origin/main --save   # after your last change to the skill
+git add evals/results/latest && git commit && git push
+gh pr create --body-file evals/results/latest/benchmark.md
+```
+
+If `main` moves or you change the skill again, the hashes no longer match and the check fails until you rebase and rerun. The branch must be up to date with `main` before it can merge.
 
 ## Adding an eval
 
