@@ -1,0 +1,104 @@
+name: evals
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: "Compare with: none, a git ref (origin/main) or skip"
+        default: none
+      evals:
+        description: "Eval ids, comma-separated (empty = all)"
+        default: ""
+      runs:
+        description: "Runs per eval and config"
+        default: "1"
+      model:
+        description: "Model for claude -p (empty = CLI default)"
+        default: ""
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  # Cheap, every push: the grader still scores known-good and known-bad outputs correctly.
+  grader:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m unittest discover -s evals/tests -v
+
+  # Expensive (claude -p, about 8 runs): only when the skill or the evals change, or by hand.
+  evals:
+    needs: grader
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Skip when the skill did not change
+        id: changed
+        if: github.event_name == 'pull_request'
+        run: |
+          if git diff --quiet "origin/${{ github.base_ref }}"...HEAD -- SKILL.md references evals; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-python@v5
+        if: steps.changed.outputs.skip != 'true'
+        with:
+          python-version: "3.12"
+      - uses: hashicorp/setup-terraform@v3
+        if: steps.changed.outputs.skip != 'true'
+        with:
+          terraform_wrapper: false
+      - uses: actions/setup-node@v4
+        if: steps.changed.outputs.skip != 'true'
+        with:
+          node-version: "22"
+      - name: Install Claude Code and terraform-docs
+        if: steps.changed.outputs.skip != 'true'
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          curl -sSLo /tmp/tfdocs.tgz https://github.com/terraform-docs/terraform-docs/releases/download/v0.20.0/terraform-docs-v0.20.0-linux-amd64.tar.gz
+          tar -xzf /tmp/tfdocs.tgz -C /tmp terraform-docs && sudo mv /tmp/terraform-docs /usr/local/bin/
+
+      - name: Run evals
+        if: steps.changed.outputs.skip != 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            # A PR is compared with the skill on its base branch, and may not score worse.
+            args="--baseline origin/${{ github.base_ref }} --gate 0"
+          else
+            args="--baseline ${{ inputs.baseline }} --runs ${{ inputs.runs }}"
+            [ -n "${{ inputs.evals }}" ] && args="$args --evals ${{ inputs.evals }}"
+            [ -n "${{ inputs.model }}" ] && args="$args --model ${{ inputs.model }}"
+          fi
+          python3 evals/run_evals.py $args --out evals-out | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.changed.outputs.skip != 'true'
+        with:
+          name: evals-out
+          path: evals-out
+          retention-days: 30
+
+      - name: Comment the benchmark on the PR
+        if: always() && github.event_name == 'pull_request' && steps.changed.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -f evals-out/benchmark.md ] || exit 0
+          gh pr comment "${{ github.event.pull_request.number }}" --body-file evals-out/benchmark.md --edit-last \
+            || gh pr comment "${{ github.event.pull_request.number }}" --body-file evals-out/benchmark.md

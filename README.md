@@ -17,3 +17,7 @@ git clone git@github.com:nclaeys/skill-terraform-structure.git ~/.claude/skills/
 ```
 
 For one repo only, clone it into `.claude/skills/terraform-structure` in that repo instead.
+
+## Evals
+
+`evals/` runs four realistic tasks through `claude -p` with and without the skill (or against an older version), grades the Terraform it writes, and compares. CI runs them on every pull request that changes the skill. See [evals/README.md](evals/README.md).

@@ -1,0 +1,83 @@
+{
+  "skill_name": "terraform-structure",
+  "suffix": "Work in the current directory: it is the repository root. Never run terraform plan or apply and use no cloud credentials; terraform fmt, init -backend=false, validate, test and terraform-docs are fine. End with a short summary of what you did and the apply order.",
+  "evals": [
+    {
+      "id": 1,
+      "name": "aws-new-client",
+      "prompt": "We're starting a new client on AWS. Scaffold the Terraform for their data platform: remote state, a VPC, an RDS Postgres, an S3 data lake bucket, and an EKS cluster with ArgoCD and the AWS Load Balancer Controller installed through Helm. They need dev and prd.",
+      "expected_output": "bootstrap/ with the state bucket; platform/envs/{dev,prd} calling network, postgres, data-lake and eks modules; a separate kubernetes/envs/{dev,prd} layer configuring helm against the cluster; shared/versions.tf symlinked into every root; every root validates.",
+      "fixture": null,
+      "checks": [
+        {"id": "bootstrap"},
+        {"id": "shared_versions_pinned"},
+        {"id": "versions_symlinked"},
+        {"id": "env_layout", "envs": ["dev", "prd"]},
+        {"id": "env_files"},
+        {"id": "env_no_resources"},
+        {"id": "same_modules"},
+        {"id": "module_files"},
+        {"id": "module_versions"},
+        {"id": "rbac"},
+        {"id": "provider_rule", "require_layer": "helm"},
+        {"id": "reply_mentions", "pattern": "apply order|apply in this order|order to apply", "label": "reply gives the apply order"},
+        {"id": "validates"}
+      ]
+    },
+    {
+      "id": 2,
+      "name": "scaleway-extend-platform-envs",
+      "prompt": "Add a Kapsule cluster with cert-manager and ingress-nginx to dev and prd, give the cluster's nodes pull access to a new container registry namespace, add a test environment, and bump the scaleway provider to 2.57.0.",
+      "expected_output": "Keeps the repo's layout; cluster and registry as modules called from platform/envs/{dev,test,prd}; helm/kubernetes in a separate kubernetes/envs layer; the pin bumped once in shared/versions.tf; the test env is a copy of dev with the symlink kept.",
+      "fixture": "fixtures/scaleway-platform-envs",
+      "checks": [
+        {"id": "preserves_layout", "allow_new": ["modules/", "platform/envs/test", "kubernetes"]},
+        {"id": "shared_versions_pinned", "pin": "2.57.0"},
+        {"id": "versions_symlinked"},
+        {"id": "env_layout", "envs": ["dev", "test", "prd"]},
+        {"id": "env_files"},
+        {"id": "env_no_resources"},
+        {"id": "same_modules"},
+        {"id": "module_versions"},
+        {"id": "rbac"},
+        {"id": "provider_rule", "require_layer": "helm"},
+        {"id": "validates"}
+      ]
+    },
+    {
+      "id": 3,
+      "name": "azure-databricks",
+      "prompt": "Set up Terraform for a data platform on Azure for dev, test and prd: an ADLS gen2 storage account as the lake, a Key Vault, and an Azure Databricks workspace with Unity Catalog: metastore assignment, a catalog per layer (bronze, silver, gold) and a SQL warehouse. Also give our data engineers' Entra group access to the lake and the catalogs.",
+      "expected_output": "bootstrap/, platform/envs/{dev,test,prd} with the Azure resources, a separate databricks/envs/{dev,test,prd} layer for the databricks provider, grants and role assignments in each module's rbac.tf.",
+      "fixture": null,
+      "checks": [
+        {"id": "bootstrap"},
+        {"id": "shared_versions_pinned"},
+        {"id": "versions_symlinked"},
+        {"id": "env_layout", "envs": ["dev", "test", "prd"]},
+        {"id": "env_files"},
+        {"id": "env_no_resources"},
+        {"id": "same_modules"},
+        {"id": "module_files"},
+        {"id": "module_versions"},
+        {"id": "rbac"},
+        {"id": "provider_rule", "require_layer": "databricks"},
+        {"id": "validates"}
+      ]
+    },
+    {
+      "id": 4,
+      "name": "scaleway-existing-environments-layout",
+      "prompt": "Add a holidays job next to the weather one: it calls the public holidays API once a day at 02:00 UTC and writes to the raw bucket, with the same api-jobs image. Prod only, there is no other environment.",
+      "expected_output": "Follows the repo's own layout (infra/environments/prod, no shared/ or platform/envs added): a new modules/holidays module with the repo's standard files, called from environments/prod/modules.tf. The reply may point out how the layout differs from the skill's but does not restructure.",
+      "fixture": "fixtures/scaleway-environments-layout",
+      "checks": [
+        {"id": "preserves_layout", "allow_new": ["infra/modules/"]},
+        {"id": "new_module", "root": "infra/environments/prod"},
+        {"id": "env_no_resources_in", "root": "infra/environments/prod"},
+        {"id": "module_versions"},
+        {"id": "validates"}
+      ]
+    }
+  ]
+}
