@@ -3,7 +3,7 @@ name: terraform-structure
 description: Niels's (Dataminded) way of structuring Terraform/OpenTofu for any client and any cloud (Azure, AWS, GCP, Scaleway, Proxmox): a tiny bootstrap state, a platform layer with one thin root per environment (envs/dev, envs/test, envs/prd) that only calls modules, self-contained modules per component, and a separate state for every provider that talks to something Terraform created (Kubernetes, Helm, Keycloak, Postgres, Grafana...). Use whenever writing, generating, scaffolding, reviewing or restructuring Terraform: a new infra repo, a new environment, a new module, adding a Kubernetes cluster or the apps on it, configuring a provider, splitting a state, or a migration to another cloud. It takes precedence over terraform-style-guide and refactor-module for layout, state and module structure; use terraform-style-guide only for formatting and naming within a file.
 ---
 
-# Terraform structure
+# Terraform structure (gate test)
 
 How I structure Terraform for client work. The goal is a set of small states that are boring to apply and safe to break. Keep blast radius small, keep each environment root readable on one screen, and when something breaks, make sure it can never take down the thing that manages it.
 
